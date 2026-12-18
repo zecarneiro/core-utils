@@ -1,0 +1,72 @@
+
+#!/usr/bin/env bash
+
+get_wifi_info() {
+    local info
+
+    if command -v nmcli >/dev/null 2>&1; then
+        info=$(nmcli -t --escape no -f IN-USE,SSID,SIGNAL dev wifi 2>/dev/null |
+            awk -F: '$1 == "*" {print $2 "|" $3; exit}')
+    fi
+
+    if [[ -n "$info" ]]; then
+        IFS='|' read -r WIFI_NAME WIFI_SIGNAL <<< "$info"
+        return 0
+    fi
+
+    if command -v iw >/dev/null 2>&1; then
+        local interface output dbm
+
+        interface=$(iw dev 2>/dev/null |
+            awk '$1 == "Interface" {print $2; exit}')
+
+        output=$(iw dev "$interface" link 2>/dev/null)
+
+        WIFI_NAME=$(sed -n 's/^[[:space:]]*SSID: //p' <<< "$output")
+        dbm=$(awk '/signal:/ {print $2; exit}' <<< "$output")
+
+        if [[ "$dbm" =~ ^-?[0-9]+$ ]]; then
+            WIFI_SIGNAL=$(awk -v dbm="$dbm" 'BEGIN {
+                value = 2 * (dbm + 100)
+                if (value > 100) value = 100
+                if (value < 0) value = 0
+                printf "%d", value
+            }')
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+classify_signal() {
+    local signal=$1
+
+    if (( signal >= 90 )); then
+        echo "Excellent"
+    elif (( signal >= 70 )); then
+        echo "Good"
+    elif (( signal >= 40 )); then
+        echo "Weak"
+    else
+        echo "Poor"
+    fi
+}
+
+main() {
+    if ! get_wifi_info; then
+        echo "Error: Unable to retrieve Wi-Fi information."
+        echo "Please check your Wi-Fi connection."
+        exit 1
+    fi
+
+    echo "------------------------------"
+    echo "       Wi-Fi Monitor"
+    echo "------------------------------"
+    echo "Network:       ${WIFI_NAME:-Unknown}"
+    echo "Signal:        ${WIFI_SIGNAL}%"
+    echo "Quality:       $(classify_signal "$WIFI_SIGNAL")"
+    echo "------------------------------"
+}
+
+main

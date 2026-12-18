@@ -23,7 +23,7 @@ func setupCommand() {
 }
 
 func process() {
-	cmd := "topgrade --cleanup --allow-root --skip-notify --yes --disable helm uv containers opencode"
+	cmd := "topgrade --cleanup --allow-root --notify-end never --yes --disable helm uv containers opencode"
 	logger.WithIgnoreExitStatusError(true)
 	if golangutilslib.FuncIsWindows() {
 		cmd = fmt.Sprintf("%s system", cmd)

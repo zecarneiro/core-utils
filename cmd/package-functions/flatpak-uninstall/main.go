@@ -6,6 +6,7 @@ import (
 	"golangutils/pkg/logic"
 	"golangutils/pkg/models"
 
+	"main/internal/libs"
 	"main/internal/libs/cobralib"
 
 	"github.com/spf13/cobra"
@@ -31,6 +32,7 @@ func process(app string) {
 		cmdStr = fmt.Sprintf(`sudo %s`, cmdStr)
 	}
 	logic.ProcessError(exe.ExecRealTime(models.Command{Cmd: cmdStr, Verbose: true}))
+	libs.ShowCleanupAppMessage(app)
 }
 
 func main() {

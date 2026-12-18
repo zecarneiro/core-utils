@@ -11,6 +11,7 @@ import (
 	"golangutils/pkg/models"
 	"golangutils/pkg/system"
 
+	"main/internal/libs"
 	"main/internal/libs/cobralib"
 
 	"github.com/spf13/cobra"
@@ -52,6 +53,7 @@ func process(app string) {
 	}
 	deleteDir(configDir)
 	deleteDir(configSystemDir)
+	libs.ShowCleanupAppMessage(app)
 }
 
 func main() {

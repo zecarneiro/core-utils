@@ -8,6 +8,7 @@ import (
 	"golangutils/pkg/logic"
 	"golangutils/pkg/models"
 
+	"main/internal/libs"
 	"main/internal/libs/cobralib"
 
 	"github.com/spf13/cobra"
@@ -31,6 +32,7 @@ func process(app string) {
 	} else {
 		logger.Warn("DEB-GET not found on your system")
 	}
+	libs.ShowCleanupAppMessage(app)
 }
 
 func main() {

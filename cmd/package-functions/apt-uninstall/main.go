@@ -6,6 +6,7 @@ import (
 	"golangutils/pkg/logic"
 	"golangutils/pkg/models"
 
+	"main/internal/libs"
 	"main/internal/libs/cobralib"
 
 	"github.com/spf13/cobra"
@@ -24,6 +25,7 @@ func setupCommand() {
 
 func process(app string) {
 	logic.ProcessError(exe.ExecRealTime(models.Command{Cmd: fmt.Sprintf("sudo apt purge --autoremove -y %s", app), Verbose: true}))
+	libs.ShowCleanupAppMessage(app)
 }
 
 func main() {

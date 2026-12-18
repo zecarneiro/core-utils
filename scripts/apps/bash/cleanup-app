@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+
+if [[ $* == "-h" ]]||[[ $* == "help" ]]; then
+    echo "Usage: $0 \"Application Name\""
+    exit 0
+fi
+
+set -u
+
+# Application Residue Cleaner
+# Searches user and system locations for application-related files.
+# User files are moved to Trash.
+# System files are moved to a temporary Backup directory.
+
+if [[ $EUID -eq 0 ]]; then
+    warn-log "Please run this script as your normal user, not with sudo."
+    exit 1
+fi
+
+if [[ $# -lt 1 ]]; then
+    warn-log "Usage: $0 \"Application Name\""
+    exit 1
+fi
+
+APP_NAME="$*"
+
+if [[ "$APP_NAME" == *[\*\?\[\]]* ]]; then
+    error-log "Wildcard characters are not allowed."
+    exit 1
+fi
+
+if ! command -v gio >/dev/null 2>&1; then
+    error-log "gio is required."
+    echo "Install it with: sudo apt install libglib2.0-bin"
+    exit 1
+fi
+
+echo
+echo "========================================"
+echo "       APPLICATION RESIDUE CLEANER"
+echo "========================================"
+echo "Application: $APP_NAME"
+echo
+
+echo "Administrator permission is required."
+if ! sudo -v; then
+    warn-log "Could not obtain administrator permission."
+    exit 1
+fi
+
+# Generate application-name variations.
+LOWER_NAME=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
+COMPACT_NAME=$(printf '%s' "$LOWER_NAME" | tr -d ' -_')
+HYPHEN_NAME=$(printf '%s' "$LOWER_NAME" | tr ' _' '--')
+UNDERSCORE_NAME=$(printf '%s' "$LOWER_NAME" | tr ' -' '__')
+
+PATTERNS=()
+for pattern in "$LOWER_NAME" "$COMPACT_NAME" "$HYPHEN_NAME" "$UNDERSCORE_NAME"; do
+    [[ -n "$pattern" ]] || continue
+
+    duplicate=false
+    for existing in "${PATTERNS[@]}"; do
+        [[ "$existing" == "$pattern" ]] && duplicate=true
+    done
+
+    [[ "$duplicate" == true ]] || PATTERNS+=("$pattern")
+done
+
+MATCH_EXPR=()
+for pattern in "${PATTERNS[@]}"; do
+    if [[ ${#MATCH_EXPR[@]} -gt 0 ]]; then
+        MATCH_EXPR+=(-o)
+    fi
+    MATCH_EXPR+=(-iname "*${pattern}*")
+done
+
+SYSTEM_DIRS=(
+    /etc
+    /opt
+    /usr/local
+    /var/lib
+    /var/cache
+    /var/log
+    /var/opt
+    /root
+)
+
+TEMP_FILE=$(mktemp)
+trap 'rm -f "$TEMP_FILE"' EXIT
+info-log "Scanning your home directory..."
+find "$HOME" \
+    -mindepth 1 -maxdepth 12 \
+    \( -path "$HOME/.local/share/Trash" \
+       -o -path "$HOME/.cache/thumbnails" \) -prune \
+    -o \( -type d \( "${MATCH_EXPR[@]}" \) -prune -print0 \
+          -o \( "${MATCH_EXPR[@]}" \) -print0 \) \
+    2>/dev/null >> "$TEMP_FILE"
+
+info-log "Scanning system locations..."
+EXISTING_SYSTEM_DIRS=()
+for dir in "${SYSTEM_DIRS[@]}"; do
+    [[ -d "$dir" ]] && EXISTING_SYSTEM_DIRS+=("$dir")
+done
+if [[ ${#EXISTING_SYSTEM_DIRS[@]} -gt 0 ]]; then
+    sudo find "${EXISTING_SYSTEM_DIRS[@]}" \
+        -mindepth 1 -maxdepth 12 \
+        \( -type d \( "${MATCH_EXPR[@]}" \) -prune -print0 \
+           -o \( "${MATCH_EXPR[@]}" \) -print0 \) \
+        2>/dev/null >> "$TEMP_FILE"
+fi
+
+# Collect unique results.
+declare -a FILES=()
+declare -a SELECTED=()
+declare -A SEEN=()
+
+while IFS= read -r -d '' path; do
+    [[ -n "$path" ]] || continue
+    [[ -e "$path" || -L "$path" ]] || continue
+    [[ -n "${SEEN["$path"]+x}" ]] && continue
+
+    SEEN["$path"]=1
+    FILES+=("$path")
+    SELECTED+=(0)
+done < "$TEMP_FILE"
+if [[ ${#FILES[@]} -eq 0 ]]; then
+    echo
+    info-log "No matching files or folders were found."
+    exit 0
+fi
+
+# Display file size.
+get_size() {
+    local path="$1"
+    if [[ "$path" == "$HOME/"* ]]; then
+        du -sh -- "$path" 2>/dev/null | cut -f1
+    else
+        sudo du -sh -- "$path" 2>/dev/null | cut -f1
+    fi
+}
+show_list() {
+    clear
+    echo "========================================"
+    echo "       APPLICATION RESIDUE CLEANER"
+    echo "========================================"
+    echo "Application: $APP_NAME"
+    echo
+
+    for i in "${!FILES[@]}"; do
+        local status="[ ]"
+        local type="User"
+        [[ ${SELECTED[$i]} -eq 1 ]] && status="[X]"
+        if [[ "${FILES[$i]}" != "$HOME/"* ]]; then
+            type="System"
+        fi
+        local size
+        size=$(get_size "${FILES[$i]}")
+        [[ -n "$size" ]] || size="Unknown"
+        printf "%3d. %s [%-6s] %8s  %s\n" "$((i + 1))" "$status" "$type" "$size" "${FILES[$i]}"
+    done
+
+    echo
+    echo "----------------------------------------"
+    echo "Enter a number : Select / deselect item"
+    echo "A               : Select all"
+    echo "N               : Deselect all"
+    echo "D               : Proceed with cleanup"
+    echo "Q               : Quit"
+    echo "----------------------------------------"
+}
+
+while true; do
+    show_list
+    read -r -p "Your choice: " choice
+    case "$choice" in
+        [0-9]*)
+            if [[ "$choice" =~ ^[0-9]+$ ]]&&(( choice >= 1 && choice <= ${#FILES[@]} )); then
+                index=$((choice - 1))
+                SELECTED[$index]=$((1 - SELECTED[$index]))
+            else
+                echo "Invalid item number."
+                sleep 1
+            fi
+            ;;
+        [aA])
+            for i in "${!SELECTED[@]}"; do
+                SELECTED[$i]=1
+            done
+            ;;
+        [nN])
+            for i in "${!SELECTED[@]}"; do
+                SELECTED[$i]=0
+            done
+            ;;
+        [qQ])
+            echo "Operation cancelled."
+            exit 0
+            ;;
+        [dD])
+            break
+            ;;
+        *)
+            echo "Invalid option."
+            sleep 1
+            ;;
+    esac
+done
+
+# Count selected items.
+SELECTED_COUNT=0
+for value in "${SELECTED[@]}"; do
+    if (( value == 1 )); then
+        ((SELECTED_COUNT+=1))
+    fi
+done
+
+if (( SELECTED_COUNT == 0 )); then
+    echo "No items selected."
+    exit 0
+fi
+
+echo
+echo "Selected items: $SELECTED_COUNT"
+echo
+echo "User files will be moved to Trash."
+echo "System files will be moved to a temporary Backup."
+echo
+read -r -p 'Type YES to confirm cleanup: ' confirmation
+
+if [[ "$confirmation" != "YES" ]]; then
+    echo "Operation cancelled."
+    exit 0
+fi
+
+# Prepare Backup directory if system files are selected.
+TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+BACKUP="/var/tmp/app-cleanup-backup-${USER}-${TIMESTAMP}"
+HAS_SYSTEM_FILES=false
+for i in "${!FILES[@]}"; do
+    if [[ ${SELECTED[$i]} -eq 1 &&
+          "${FILES[$i]}" != "$HOME/"* ]]; then
+        HAS_SYSTEM_FILES=true
+        break
+    fi
+done
+if [[ "$HAS_SYSTEM_FILES" == true ]]; then
+    if ! sudo install -d -m 755 "$BACKUP"; then
+        echo "Could not create the Backup directory."
+        exit 1
+    fi
+fi
+SUCCESS=0
+FAILED=0
+echo
+echo "Processing selected items..."
+echo
+for i in "${!FILES[@]}"; do
+    [[ ${SELECTED[$i]} -eq 1 ]] || continue
+    path="${FILES[$i]}"
+    if [[ "$path" == "$HOME/"* ]]; then
+        if gio trash -- "$path" 2>/dev/null; then
+            echo "[MOVED TO TRASH] $path"
+            ((SUCCESS+=1))
+        else
+            echo "[FAILED] $path"
+            ((FAILED+=1))
+        fi
+    else
+        destination="${BACKUP}${path}"
+        destination_dir=$(dirname "$destination")
+        if sudo mkdir -p "$destination_dir" &&
+           sudo mv -- "$path" "$destination"; then
+            echo "[BACKED UP] $path"
+            ((SUCCESS+=1))
+        else
+            echo "[FAILED] $path"
+            ((FAILED+=1))
+        fi
+    fi
+done
+
+echo
+echo "========================================"
+echo "Cleanup completed."
+echo "Moved successfully: $SUCCESS"
+echo "Failed:             $FAILED"
+echo "========================================"
+
+# Ask whether to permanently delete the Backup.
+if [[ "$HAS_SYSTEM_FILES" == true ]]; then
+    echo
+    echo "System files Backup:"
+    echo "$BACKUP"
+    echo
+    echo "You can keep this Backup in case you need to restore files."
+    echo
+    read -r -p "Do you want to permanently delete the Backup? [y/N]: " delete_backup
+
+    case "$delete_backup" in
+        [yY]|[yY][eE][sS])
+            if sudo rm -rf -- "$BACKUP"; then
+                echo "Backup permanently deleted."
+            else
+                echo "Could not delete the Backup."
+                echo "Backup location: $BACKUP"
+            fi
+            ;;
+        *)
+            echo "Backup preserved."
+            echo "Backup location: $BACKUP"
+            ;;
+    esac
+fi
+
+echo
+ok-log "Operation finished."

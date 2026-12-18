@@ -64,6 +64,7 @@ func process(app string) {
 			libs.RunCoreUtilsCmd("script-manager-cu", false, "uninstall", registerName)
 		}
 		logger.Ok("Uninstall done.")
+		libs.ShowCleanupAppMessage(registerName)
 	} else {
 		logger.Error(fmt.Errorf(`Appimage app not found: %s`, app))
 	}
